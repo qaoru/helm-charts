@@ -547,6 +547,53 @@ entries:
     urls:
     - https://github.com/qaoru/helm-charts/releases/download/open-terminal-0.1.1/open-terminal-0.1.1.tgz
     version: 0.1.1
+  rustxng:
+  - annotations:
+      artifacthub.io/changes: |
+        - kind: added
+          description: Initial release of the rustxng chart.
+      artifacthub.io/images: |
+        - name: rustxng
+          image: ghcr.io/rustxng/rustxng:1.4.1
+      artifacthub.io/links: |
+        - name: RustXNG (upstream)
+          url: https://github.com/RustXNG/RustXNG
+        - name: Source repository
+          url: https://github.com/qaoru/helm-charts/tree/main/rustxng
+      artifacthub.io/maintainers: |
+        - name: qaoru
+          email: paul@qaoru.fr
+    apiVersion: v2
+    appVersion: 1.4.1
+    created: "2026-12-25T14:02:35.762087542Z"
+    dependencies:
+    - condition: valkey.enabled
+      name: valkey
+      repository: oci://ghcr.io/valkey-io/valkey-helm
+      version: 1.1.1
+    description: Self-hosted metasearch and web-extraction server in Rust (a SearXNG
+      rewrite) -- web UI, JSON API, optional local Tantivy indexes and MCP, with configurable
+      TOML settings and optional index persistence/crawl CronJob.
+    digest: f33a3316a7f0ffea4e257109991f75ce25410950a0b2907a77f73b52a6fb0e5c
+    home: https://github.com/qaoru/helm-charts/tree/main/rustxng
+    icon: https://raw.githubusercontent.com/RustXNG/RustXNG/main/static/logo-wordmark.png
+    keywords:
+    - rustxng
+    - searxng
+    - metasearch
+    - search-engine
+    - mcp
+    - ai-agent
+    - grounding
+    - rag
+    maintainers:
+    - email: paul@qaoru.fr
+      name: qaoru
+    name: rustxng
+    type: application
+    urls:
+    - https://github.com/qaoru/helm-charts/releases/download/rustxng-0.1.0/rustxng-0.1.0.tgz
+    version: 0.1.0
   unifi:
   - annotations:
       artifacthub.io/changes: |
@@ -1211,4 +1258,4 @@ entries:
     urls:
     - https://github.com/qaoru/helm-charts/releases/download/wyoming-openwakeword-0.1.0/wyoming-openwakeword-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-24T12:37:16.005408462Z"
+generated: "2026-12-25T14:02:39.093798084Z"
