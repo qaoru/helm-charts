@@ -81,7 +81,8 @@ checklist):
 
 - `server.base_url` -- the public URL, e.g. `https://search.example.org/`.
 - `server.secret_key` -- a long random value (empty generates a new key on
-  every start and in every replica).
+  every start and in every replica). With chart-managed `settings.content`,
+  the chart can generate and persist this key automatically (see below).
 - `server.limiter` -- enable rate limiting; behind an ingress set
   `[server.limiter] trusted_proxies` to the ingress pod/network CIDR, because
   the proxy peer is not loopback in Kubernetes:
@@ -101,6 +102,33 @@ checklist):
 
 - If `[mcp] http = true`, set `mcp.auth_token` and list the public host name
   in `mcp.allowed_hosts`. MCP HTTP is off by default.
+
+### Generated server secret key
+
+When `settings.existingSecret` is **not** set and chart-managed
+`settings.content` has no non-empty `server.secret_key`, the chart
+automatically generates one:
+
+- checks the TOML for a non-empty `server.secret_key` (`[server] secret_key` or
+  top-level `server.secret_key`);
+- if missing or empty, generates a 64-character random key into a
+  chart-managed Secret (`<release>-secret-key`, key `secret_key`);
+- injects it into the container as `SEARXNG_SECRET`, which RustXNG applies
+  over the TOML value;
+- preserves the generated key across Helm upgrades using `lookup`, so all
+  replicas share the same key and restarts keep signatures stable.
+
+Generation is skipped when `settings.existingSecret` is set, when a non-empty
+`server.secret_key` is already present in `settings.content`, or when
+`SEARXNG_SECRET` is supplied via `env`/`extraEnv`. To manage the key yourself,
+put it in `settings.content` or use `settings.existingSecret`.
+
+> **GitOps / `helm template` note:** `lookup` is unavailable when rendering
+offline (or in some GitOps controllers), so each render generates a new random
+key. In that setup, put a fixed `server.secret_key` in `settings.content` or
+use `settings.existingSecret`. To rotate a generated key, delete the
+`<release>-secret-key` Secret and run `helm upgrade`, then restart the pods
+(the env var is read at container start).
 
 ### Profiles
 
@@ -252,8 +280,9 @@ normal web UI and HTTP API traffic. Account for RustXNG's process-local state:
   Enforce exact global limits at the ingress if required, and aggregate
   metrics in Prometheus (the optional `ServiceMonitor` scrapes all pods).
 - **Settings:** use one stable `server.secret_key` shared by every replica
-  (an empty value generates a different key on each pod start). Prefer
-  `settings.existingSecret`.
+  (an empty value generates a different key on each pod start). The generated
+  key feature creates one shared Secret for all replicas; for GitOps prefer
+  `settings.existingSecret` or a pinned key in `settings.content`.
 - **Local index / persistence:** either keep `persistence.enabled = false`
   (standard/full external engines) or provide a shared `ReadWriteMany` volume
   (`persistence.accessMode: ReadWriteMany`, chart-managed or

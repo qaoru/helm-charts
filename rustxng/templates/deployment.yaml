@@ -97,6 +97,13 @@ spec:
               value: /etc/rustxng/settings.toml
             - name: RUST_LOG
               value: {{ .Values.logLevel | quote }}
+            {{- with (include "rustxng.generatedSecretKeySecretName" .) }}
+            - name: SEARXNG_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: secret_key
+            {{- end }}
             {{- range $k, $v := .Values.env }}
             - name: {{ $k | quote }}
               value: {{ $v | quote }}

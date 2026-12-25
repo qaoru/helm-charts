@@ -1,6 +1,6 @@
 # rustxng
 
-![Version: 0.1.0](https://img.shields.io/badge/Version-0.1.0-informational?style=flat-square)
+![Version: 0.1.1](https://img.shields.io/badge/Version-0.1.1-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 1.4.1](https://img.shields.io/badge/AppVersion-1.4.1-informational?style=flat-square)
 
@@ -46,7 +46,7 @@ Default `standard` profile, chart-managed minimal settings (suitable for a
 quick in-cluster test):
 
 ```bash
-helm install rustxng oci://ghcr.io/qaoru/helm-charts/rustxng --version 0.1.0
+helm install rustxng oci://ghcr.io/qaoru/helm-charts/rustxng --version 0.1.1
 ```
 
 For production, create a Secret containing your `settings.toml` (keeps
@@ -57,14 +57,14 @@ values):
 kubectl create secret generic rustxng-settings \
   --from-file=settings.toml="$HOME/rustxng-settings.toml"
 
-helm install rustxng oci://ghcr.io/qaoru/helm-charts/rustxng --version 0.1.0 \
+helm install rustxng oci://ghcr.io/qaoru/helm-charts/rustxng --version 0.1.1 \
   --set settings.existingSecret=rustxng-settings
 ```
 
 Or with a local `values.yaml`:
 
 ```bash
-helm install rustxng oci://ghcr.io/qaoru/helm-charts/rustxng --version 0.1.0 -f values.yaml
+helm install rustxng oci://ghcr.io/qaoru/helm-charts/rustxng --version 0.1.1 -f values.yaml
 ```
 
 ## Configuration
@@ -81,7 +81,8 @@ checklist):
 
 - `server.base_url` -- the public URL, e.g. `https://search.example.org/`.
 - `server.secret_key` -- a long random value (empty generates a new key on
-  every start and in every replica).
+  every start and in every replica). With chart-managed `settings.content`,
+  the chart can generate and persist this key automatically (see below).
 - `server.limiter` -- enable rate limiting; behind an ingress set
   `[server.limiter] trusted_proxies` to the ingress pod/network CIDR, because
   the proxy peer is not loopback in Kubernetes:
@@ -101,6 +102,33 @@ checklist):
 
 - If `[mcp] http = true`, set `mcp.auth_token` and list the public host name
   in `mcp.allowed_hosts`. MCP HTTP is off by default.
+
+### Generated server secret key
+
+When `settings.existingSecret` is **not** set and chart-managed
+`settings.content` has no non-empty `server.secret_key`, the chart
+automatically generates one:
+
+- checks the TOML for a non-empty `server.secret_key` (`[server] secret_key` or
+  top-level `server.secret_key`);
+- if missing or empty, generates a 64-character random key into a
+  chart-managed Secret (`<release>-secret-key`, key `secret_key`);
+- injects it into the container as `SEARXNG_SECRET`, which RustXNG applies
+  over the TOML value;
+- preserves the generated key across Helm upgrades using `lookup`, so all
+  replicas share the same key and restarts keep signatures stable.
+
+Generation is skipped when `settings.existingSecret` is set, when a non-empty
+`server.secret_key` is already present in `settings.content`, or when
+`SEARXNG_SECRET` is supplied via `env`/`extraEnv`. To manage the key yourself,
+put it in `settings.content` or use `settings.existingSecret`.
+
+> **GitOps / `helm template` note:** `lookup` is unavailable when rendering
+offline (or in some GitOps controllers), so each render generates a new random
+key. In that setup, put a fixed `server.secret_key` in `settings.content` or
+use `settings.existingSecret`. To rotate a generated key, delete the
+`<release>-secret-key` Secret and run `helm upgrade`, then restart the pods
+(the env var is read at container start).
 
 ### Profiles
 
@@ -252,8 +280,9 @@ normal web UI and HTTP API traffic. Account for RustXNG's process-local state:
   Enforce exact global limits at the ingress if required, and aggregate
   metrics in Prometheus (the optional `ServiceMonitor` scrapes all pods).
 - **Settings:** use one stable `server.secret_key` shared by every replica
-  (an empty value generates a different key on each pod start). Prefer
-  `settings.existingSecret`.
+  (an empty value generates a different key on each pod start). The generated
+  key feature creates one shared Secret for all replicas; for GitOps prefer
+  `settings.existingSecret` or a pinned key in `settings.content`.
 - **Local index / persistence:** either keep `persistence.enabled = false`
   (standard/full external engines) or provide a shared `ReadWriteMany` volume
   (`persistence.accessMode: ReadWriteMany`, chart-managed or
@@ -376,7 +405,7 @@ The server exposes OpenMetrics at `/metrics` on the HTTP port (disable with
 | service | object | `{"annotations":{},"port":29483,"type":"ClusterIP"}` | Service configuration |
 | serviceAccount | object | `{"annotations":{},"automount":false,"create":true,"name":""}` | Service account configuration |
 | serviceMonitor | object | `{"annotations":{},"enabled":false,"interval":"30s","labels":{},"metricRelabelings":[],"namespace":"","relabelings":[],"scrapeTimeout":""}` | Prometheus Operator ServiceMonitor configuration (optional). The chart always exposes /metrics on the HTTP port; enable this when the CRD is installed and you want Prometheus to scrape it through a ServiceMonitor. |
-| settings | object | `{"content":"[general]\ninstance_name = \"RustXNG\"\nenable_metrics = true\n\n[server]\nbind_address = \"0.0.0.0\"\nport = 29483\nbase_url = \"http://localhost:29483/\"\nsecret_key = \"\"\nlimiter = false\n\n[search]\nlocal_index_path = \"/var/lib/rustxng/index-docs\"\nwikipedia_index_path = \"/var/lib/rustxng/index-wikipedia\"\n\n[mcp]\nhttp = false\nallowed_hosts = []\n","existingSecret":"","existingSecretKey":"settings.toml"}` | Server settings (TOML overlay mounted read-only at /etc/rustxng/settings.toml). Only values that differ from the built-in defaults/profiles need to be listed. |
+| settings | object | `{"content":"[general]\ninstance_name = \"RustXNG\"\nenable_metrics = true\n\n[server]\nbind_address = \"0.0.0.0\"\nport = 29483\nbase_url = \"http://localhost:29483/\"\nsecret_key = \"\"\nlimiter = false\n\n[search]\nlocal_index_path = \"/var/lib/rustxng/index-docs\"\nwikipedia_index_path = \"/var/lib/rustxng/index-wikipedia\"\n\n[mcp]\nhttp = false\nallowed_hosts = []\n","existingSecret":"","existingSecretKey":"settings.toml"}` | Server settings (TOML overlay mounted read-only at /etc/rustxng/settings.toml). Only values that differ from the built-in defaults/profiles need to be listed. When `existingSecret` is empty and the content has no non-empty `server.secret_key`, the chart generates a stable key into a Secret injected as SEARXNG_SECRET. |
 | strategy | object | `{}` | Deployment strategy object, e.g. `{type: RollingUpdate}`. When empty the chart uses `Recreate` when persistence is enabled with a non-ReadWriteMany access mode (an RWO volume must not be mounted by two pods), and RollingUpdate (maxSurge 1, maxUnavailable 0) otherwise. |
 | terminationGracePeriodSeconds | int | `20` | Pod termination grace period. Upstream recommends 20s so in-flight requests can drain after SIGTERM (server.shutdown_grace defaults to 10). |
 | tolerations | list | `[]` | Tolerations for the pod |
