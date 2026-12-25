@@ -1,0 +1,12 @@
+{{- if and .Values.crawl.enabled (not .Values.crawl.existingConfigMap) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "rustxng.fullname" . }}-crawl-plan
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "rustxng.labels" . | nindent 4 }}
+data:
+  crawl-plan.toml: |
+    {{- .Values.crawl.plan | nindent 4 }}
+{{- end }}

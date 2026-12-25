@@ -1,0 +1,106 @@
+{{- if .Values.crawl.enabled }}
+{{- if not .Values.persistence.enabled }}
+{{- fail "rustxng: crawl.enabled requires persistence.enabled (the crawl CronJob mounts the index volume)" }}
+{{- end }}
+{{- if and (not .Values.crawl.existingConfigMap) (not .Values.crawl.plan) }}
+{{- fail "rustxng: crawl.enabled requires crawl.plan or crawl.existingConfigMap" }}
+{{- end }}
+{{- $crawlResources := .Values.crawl.resources | default .Values.resources }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "rustxng.fullname" . }}-crawl
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "rustxng.labels" . | nindent 4 }}
+    app.kubernetes.io/component: crawl
+spec:
+  schedule: {{ .Values.crawl.schedule | quote }}
+  concurrencyPolicy: {{ .Values.crawl.concurrencyPolicy }}
+  suspend: {{ .Values.crawl.suspend }}
+  successfulJobsHistoryLimit: {{ .Values.crawl.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.crawl.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.crawl.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- include "rustxng.crawlLabels" . | nindent 12 }}
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: {{ include "rustxng.serviceAccountName" . }}
+          automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+          terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+          {{- with .Values.podSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.priorityClassName }}
+          priorityClassName: {{ . | quote }}
+          {{- end }}
+          containers:
+            - name: crawl
+              image: {{ include "rustxng.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command:
+                - /usr/local/bin/rustxng-index
+              args:
+                - crawl
+                - --plan
+                - /etc/rustxng/crawl-plan.toml
+                - --out
+                - {{ .Values.crawl.out | quote }}
+                - --due
+                {{- with .Values.crawl.contact }}
+                - --contact
+                - {{ . | quote }}
+                {{- end }}
+                {{- range .Values.crawl.extraArgs }}
+                - {{ . | quote }}
+                {{- end }}
+              env:
+                - name: RUST_LOG
+                  value: {{ .Values.logLevel | quote }}
+              {{- with .Values.containerSecurityContext }}
+              securityContext:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              {{- with $crawlResources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              volumeMounts:
+                - name: crawl-plan
+                  mountPath: /etc/rustxng
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+                - name: data
+                  mountPath: {{ .Values.persistence.mountPath | quote }}
+          volumes:
+            - name: crawl-plan
+              configMap:
+                name: {{ include "rustxng.crawlPlanConfigMapName" . }}
+                items:
+                  - key: {{ include "rustxng.crawlPlanKey" . }}
+                    path: crawl-plan.toml
+            - name: tmp
+              emptyDir:
+                medium: Memory
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ include "rustxng.dataClaimName" . }}
+{{- end }}
