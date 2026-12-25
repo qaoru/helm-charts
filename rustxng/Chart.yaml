@@ -4,7 +4,7 @@ type: application
 name: rustxng
 description: Self-hosted metasearch and web-extraction server in Rust (a SearXNG rewrite) -- web UI, JSON API, optional local Tantivy indexes and MCP, with configurable TOML settings and optional index persistence/crawl CronJob.
 version: 0.1.1
-appVersion: "1.4.1"
+appVersion: 1.5.0
 home: https://github.com/qaoru/helm-charts/tree/main/rustxng
 icon: https://raw.githubusercontent.com/RustXNG/RustXNG/main/static/logo-wordmark.png
 maintainers:
@@ -33,7 +33,7 @@ annotations:
       email: paul@qaoru.fr
   artifacthub.io/images: |
     - name: rustxng
-      image: ghcr.io/rustxng/rustxng:1.4.1
+      image: ghcr.io/rustxng/rustxng:1.5.0
 dependencies:
   - name: valkey
     condition: valkey.enabled
