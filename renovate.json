@@ -75,6 +75,28 @@
       "autoReplaceStringTemplate": "{{newValue}}",
       "depNameTemplate": "curlimages/curl",
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump the RustXNG image tag held in rustxng/Chart.yaml appVersion (upstream release tags).",
+      "fileMatch": ["^rustxng/Chart\\.yaml$"],
+      "matchStrings": [
+        "appVersion:\\s*\"?(?<currentValue>\\d+\\.\\d+\\.\\d+)\"?"
+      ],
+      "autoReplaceStringTemplate": "appVersion: {{newValue}}",
+      "depNameTemplate": "ghcr.io/rustxng/rustxng",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump the RustXNG image reference in the Artifact Hub images annotation in rustxng/Chart.yaml in lockstep with appVersion.",
+      "fileMatch": ["^rustxng/Chart\\.yaml$"],
+      "matchStrings": [
+        "image:\\s*ghcr.io/rustxng/rustxng:(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "autoReplaceStringTemplate": "image: ghcr.io/rustxng/rustxng:{{newValue}}",
+      "depNameTemplate": "ghcr.io/rustxng/rustxng",
+      "datasourceTemplate": "docker"
     }
   ]
 }

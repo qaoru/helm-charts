@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "rustxng values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
+    "replicaCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Number of replicas. Multiple replicas work behind the single Service/Ingress for normal HTTP traffic; keep mcp.http=false when scaled, share a stable server.secret_key, use a shared cache for shared caching, and use no local index or a ReadWriteMany index volume."
+    },
+    "revisionHistoryLimit": { "type": "integer", "minimum": 0 },
+    "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+    "strategy": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Deployment strategy. Empty uses Recreate for non-ReadWriteMany persistence, RollingUpdate otherwise."
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "type": "string" },
+        "tag": { "type": ["string", "null"] },
+        "digest": { "type": "string" },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "profile": {
+      "type": "string",
+      "enum": ["standard", "full", "clean"]
+    },
+    "valkey": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Optional bundled Valkey subchart (enabled via valkey.enabled); keys other than enabled are passed to the Valkey chart."
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "MCP HTTP state used for validation; keep in sync with [mcp] http in settings.toml.",
+      "properties": {
+        "http": { "type": "boolean" }
+      }
+    },
+    "logLevel": { "type": "string" },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "TOML settings overlay mounted at /etc/rustxng/settings.toml.",
+      "properties": {
+        "existingSecret": { "type": "string" },
+        "existingSecretKey": { "type": "string" },
+        "content": { "type": "string" }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["ClusterIP", "NodePort", "LoadBalancer", "ExternalName"]
+        },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "annotations": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": { "type": "object", "additionalProperties": true },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "host": { "type": "string" },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "path": { "type": "string" },
+                    "pathType": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tls": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": true }
+        }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingClaim": { "type": "string" },
+        "mountPath": { "type": "string" },
+        "size": { "type": "string" },
+        "accessMode": {
+          "type": "string",
+          "enum": ["ReadWriteOnce", "ReadOnlyMany", "ReadWriteMany", "ReadWriteOncePod"]
+        },
+        "storageClass": { "type": "string" },
+        "annotations": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "crawl": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional CronJob maintaining a local index with rustxng-index crawl --due.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "schedule": { "type": "string" },
+        "suspend": { "type": "boolean" },
+        "concurrencyPolicy": {
+          "type": "string",
+          "enum": ["Allow", "Forbid", "Replace"]
+        },
+        "backoffLimit": { "type": "integer", "minimum": 0 },
+        "successfulJobsHistoryLimit": { "type": "integer", "minimum": 0 },
+        "failedJobsHistoryLimit": { "type": "integer", "minimum": 0 },
+        "plan": { "type": "string" },
+        "existingConfigMap": { "type": "string" },
+        "existingConfigMapKey": { "type": "string" },
+        "out": { "type": "string" },
+        "contact": { "type": "string" },
+        "extraArgs": { "type": "array", "items": { "type": "string" } },
+        "resources": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "containerSecurityContext": { "type": "object", "additionalProperties": true },
+    "podSecurityContext": { "type": "object", "additionalProperties": true },
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "liveness": { "$ref": "#/$defs/probe" },
+        "readiness": { "$ref": "#/$defs/probe" }
+      }
+    },
+    "resources": { "type": "object", "additionalProperties": true },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": { "type": "boolean" },
+        "automount": { "type": "boolean" },
+        "annotations": { "type": "object", "additionalProperties": true },
+        "name": { "type": "string" }
+      }
+    },
+    "podAnnotations": { "type": "object", "additionalProperties": true },
+    "podLabels": { "type": "object", "additionalProperties": true },
+    "nodeSelector": { "type": "object", "additionalProperties": true },
+    "tolerations": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": true }
+    },
+    "affinity": { "type": "object", "additionalProperties": true },
+    "topologySpreadConstraints": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": true }
+    },
+    "priorityClassName": { "type": "string" },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "flavor": { "type": "string", "enum": ["kubernetes", "cilium"] },
+        "allowInternetEgress": { "type": "boolean" },
+        "ingress": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": true }
+        },
+        "egress": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": true }
+        },
+        "cilium": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ingress": {
+              "type": "array",
+              "items": { "type": "object", "additionalProperties": true }
+            },
+            "egress": {
+              "type": "array",
+              "items": { "type": "object", "additionalProperties": true }
+            }
+          }
+        }
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minAvailable": { "type": ["string", "integer", "null"] },
+        "maxUnavailable": { "type": ["string", "integer", "null"] }
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namespace": { "type": "string" },
+        "labels": { "type": "object", "additionalProperties": true },
+        "annotations": { "type": "object", "additionalProperties": true },
+        "interval": { "type": "string" },
+        "scrapeTimeout": { "type": "string" },
+        "relabelings": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": true }
+        },
+        "metricRelabelings": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": true }
+        }
+      }
+    },
+    "extraArgs": { "type": "array", "items": { "type": "string" } },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    },
+    "extraEnv": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": true }
+    },
+    "extraEnvFrom": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": true }
+    },
+    "extraVolumeMounts": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": true }
+    },
+    "extraVolumes": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": true }
+    }
+  },
+  "$defs": {
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "initialDelaySeconds": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "failureThreshold": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

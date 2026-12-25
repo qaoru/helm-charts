@@ -1,0 +1,380 @@
+# RustXNG -- self-hosted metasearch and web-extraction server in Rust.
+#
+# A single `rustxng` container serves the web UI, the SearXNG-compatible
+# /search API, /scrape, /crawl, /map, /extract, /research and (optionally)
+# the /mcp Streamable HTTP endpoint. Configuration is a TOML overlay mounted
+# at /etc/rustxng/settings.toml; built-in profiles are standard, full and
+# clean (selected with `profile`).
+#
+# Design notes:
+#
+#   - `replicaCount` defaults to 1. MCP HTTP sessions, limiter counters,
+#     circuit-breaker state and the memory cache are process-local. Scaling
+#     out requires a shared cache (`[cache] backend = "valkey"`), no MCP HTTP
+#     sessions (or sticky ingress), and accepting per-pod limiter/metrics.
+#   - The server runs as UID/GID 10001 with a read-only root filesystem;
+#     only /tmp (memory emptyDir) and, when enabled, the index volume
+#     (/var/lib/rustxng) are writable.
+#   - `settings.content` is rendered into a chart-managed Secret. For
+#     production use `settings.existingSecret` so server.secret_key,
+#     mcp.auth_token and provider API keys never pass through Helm values.
+#   - Local indexes are optional and not shipped in the image. Enable
+#     `persistence.enabled` and point `[search].local_index_path` /
+#     `wikipedia_index_path` at /var/lib/rustxng/... (see README). The
+#     `crawl` CronJob uses the same image's `rustxng-index` binary to
+#     maintain an index from a TOML plan.
+
+# -- Override the chart name (used in resource names)
+nameOverride: ""
+# -- Fully override the resource name prefix
+fullnameOverride: ""
+
+# -- Number of replicas. Multiple replicas work behind the single Service/
+# Ingress for the web UI and HTTP API, but process-local state must be
+# accounted for: keep `mcp.http = false` when scaled (or use sticky/separate
+# MCP routing), use a shared Valkey/Redis cache if you need shared caching,
+# set one stable `server.secret_key`, and use either no local index or a
+# ReadWriteMany shared index volume. See README.md "Multiple replicas".
+replicaCount: 1
+# -- Number of revisions to keep in history
+revisionHistoryLimit: 3
+# -- Pod termination grace period. Upstream recommends 20s so in-flight
+# requests can drain after SIGTERM (server.shutdown_grace defaults to 10).
+terminationGracePeriodSeconds: 20
+# -- Deployment strategy object, e.g. `{type: RollingUpdate}`. When empty the
+# chart uses `Recreate` when persistence is enabled with a non-ReadWriteMany
+# access mode (an RWO volume must not be mounted by two pods), and
+# RollingUpdate (maxSurge 1, maxUnavailable 0) otherwise.
+strategy: {}
+
+# -- Container image. `tag` defaults to the chart `appVersion` (pinned to an
+# upstream release tag, kept up to date by Renovate). Set `digest` to pin a
+# byte-exact image (repository@sha256:...); when set it wins over `tag`.
+image:
+  ## -- Container image repository
+  repository: ghcr.io/rustxng/rustxng
+  ## -- Container image tag (defaults to Chart appVersion)
+  tag: ~
+  ## -- Optional image digest (sha256:...), used instead of tag when set
+  digest: ""
+  ## -- Image pull policy
+  pullPolicy: IfNotPresent
+
+# -- Built-in RustXNG profile (`standard`, `full` or `clean`), passed as
+# `--profile`. `clean` makes no external search requests and requires a
+# populated local index (enable persistence and populate it) to become ready.
+profile: standard
+
+# -- MCP HTTP state used for validation. The chart does not modify settings.toml:
+# keep this in sync with `[mcp] http` in your settings. Inline
+# `settings.content` is scanned automatically; set this when using
+# `settings.existingSecret` so the chart can block `replicaCount > 1` with MCP
+# HTTP enabled.
+mcp:
+  ## -- Whether settings enable MCP Streamable HTTP (`[mcp] http = true`)
+  http: false
+
+# -- Log verbosity via `RUST_LOG` (e.g. `info`, `debug`, `rustxng=debug`)
+logLevel: info
+
+# -- Server settings (TOML overlay mounted read-only at
+# /etc/rustxng/settings.toml). Only values that differ from the built-in
+# defaults/profiles need to be listed.
+settings:
+  ## -- Existing Secret containing settings.toml (recommended for production:
+  ## -- holds server.secret_key, mcp.auth_token and provider API keys). When
+  ## -- set, `settings.content` is ignored.
+  existingSecret: ""
+  ## -- Key inside `settings.existingSecret` holding the TOML file
+  existingSecretKey: settings.toml
+  ## -- Inline settings.toml content rendered into a chart-managed Secret
+  ## -- (key `settings.toml`). Ignored when `settings.existingSecret` is set.
+  ## -- Review the production checklist in README.md before exposing publicly:
+  ## -- server.base_url, server.secret_key, server.limiter trusted_proxies,
+  ## -- and mcp.allowed_hosts/auth_token when mcp.http = true.
+  content: |
+    [general]
+    instance_name = "RustXNG"
+    enable_metrics = true
+
+    [server]
+    bind_address = "0.0.0.0"
+    port = 29483
+    base_url = "http://localhost:29483/"
+    secret_key = ""
+    limiter = false
+
+    [search]
+    local_index_path = "/var/lib/rustxng/index-docs"
+    wikipedia_index_path = "/var/lib/rustxng/index-wikipedia"
+
+    [mcp]
+    http = false
+    allowed_hosts = []
+
+# -- Service configuration
+service:
+  ## -- Service type
+  type: ClusterIP
+  ## -- Service port (forwards to the container's HTTP port 29483)
+  port: 29483
+  ## -- Annotations for the Service
+  annotations: {}
+
+# -- Ingress configuration. The reverse proxy must forward Host and
+# X-Forwarded-* headers and must flush/disable buffering for /research SSE
+# streams (see README.md for ingress-nginx/Caddy examples).
+ingress:
+  ## -- Enable ingress
+  enabled: false
+  ## -- Ingress class name
+  className: ""
+  ## -- Ingress annotations
+  annotations: {}
+  ## -- Ingress host rules
+  hosts:
+    - host: rustxng.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  ## -- TLS configuration (e.g. [{ hosts: ["rustxng.example.com"], secretName: rustxng-tls }])
+  tls: []
+
+# -- Persistent storage for local Tantivy indexes (/var/lib/rustxng).
+# Disabled by default: the standard/full profiles work with external engines
+# and no local index. Enable for local-index/clean deployments. The server
+# reads the index; the optional crawl CronJob writes it. With
+# `replicaCount > 1`, enable this only with `accessMode: ReadWriteMany` (or an
+# existing shared claim).
+persistence:
+  ## -- Provision/use a PersistentVolumeClaim for the index directory
+  enabled: false
+  ## -- Use an existing PVC instead of creating one (requires enabled: true)
+  existingClaim: ""
+  ## -- Mount path inside the container
+  mountPath: /var/lib/rustxng
+  ## -- PVC size (used when creating a PVC)
+  size: 10Gi
+  ## -- Access mode. ReadWriteOnce is fine for one pod on one node; use
+  ## -- ReadWriteMany when the server and crawl CronJob may run on different
+  ## -- nodes, or when several replicas read the same index. `replicaCount > 1`
+  ## -- with persistence requires ReadWriteMany (the chart rejects other modes).
+  accessMode: ReadWriteOnce
+  ## -- StorageClass (empty string uses the cluster default)
+  storageClass: ""
+  ## -- Annotations for the PVC
+  annotations: {}
+
+# -- Optional CronJob that maintains a local index with `rustxng-index crawl`
+# against the same index volume as the server. Requires `persistence.enabled`.
+# It runs with `--due`, so schedule the CronJob more often than the shortest
+# interval in your plan (e.g. every 15 minutes for a 24h plan interval).
+crawl:
+  ## -- Enable the crawl CronJob
+  enabled: false
+  ## -- CronJob schedule (upstream recommends an interval shorter than the
+  ## -- shortest plan interval; `--due` skips sites that are not due)
+  schedule: "*/15 * * * *"
+  ## -- Suspend the CronJob without removing it
+  suspend: false
+  ## -- Job concurrency policy (Forbid prevents two crawls at once; the index
+  ## -- also has a single-writer lock and fails fast)
+  concurrencyPolicy: Forbid
+  ## -- Job backoff limit
+  backoffLimit: 1
+  ## -- Completed/failed Job history retained
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  ## -- Crawl plan TOML (see docs/LOCAL-INDEX.md upstream). Rendered into a
+  ## -- chart-managed ConfigMap. Example:
+  ## --   [[site]]
+  ## --   name = "rust-book"
+  ## --   seeds = ["https://doc.rust-lang.org/book/"]
+  ## --   interval = "24h"
+  ## --   sitemaps = true
+  ## --   max_pages = 5000
+  plan: ""
+  ## -- Use an existing ConfigMap for the plan instead of `crawl.plan`
+  existingConfigMap: ""
+  ## -- Key inside `crawl.existingConfigMap` holding the plan TOML
+  existingConfigMapKey: crawl-plan.toml
+  ## -- Output index directory inside the mounted volume
+  out: /var/lib/rustxng/index-docs
+  ## -- Optional operator contact announced in the crawler User-Agent (--contact)
+  contact: ""
+  ## -- Additional arguments appended to the `rustxng-index crawl` command
+  extraArgs: []
+  ## -- Resources for the crawl container (defaults to the server resources)
+  resources: {}
+
+# -- Security context for the server/crawler containers
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+# -- Pod-level security context. UID/GID 10001 matches the `searxng` user in
+# the upstream image; fsGroup makes the index volume writable by the pod.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Liveness (/healthz) and readiness (/readyz) probe configuration.
+# Readiness returns 503 when no engine or local index can serve searches.
+probes:
+  liveness:
+    ## -- Enable liveness probe
+    enabled: true
+    ## -- Initial delay before first probe
+    initialDelaySeconds: 10
+    ## -- Probe interval
+    periodSeconds: 30
+    ## -- Probe timeout
+    timeoutSeconds: 5
+    ## -- Number of failures before restart
+    failureThreshold: 3
+  readiness:
+    ## -- Enable readiness probe
+    enabled: true
+    ## -- Initial delay before first probe
+    initialDelaySeconds: 5
+    ## -- Probe interval
+    periodSeconds: 10
+    ## -- Probe timeout
+    timeoutSeconds: 5
+    ## -- Number of failures before marking unready
+    failureThreshold: 3
+
+# -- Resource requests and limits (upstream defaults: 250m/128Mi requests,
+# 2 CPU/512Mi limits).
+resources:
+  requests:
+    cpu: 250m
+    memory: 128Mi
+  limits:
+    cpu: "2"
+    memory: 512Mi
+
+# -- Service account configuration
+serviceAccount:
+  ## -- Whether to create a service account
+  create: true
+  ## -- Whether to automount the service account token (not needed: no API access)
+  automount: false
+  ## -- Annotations for the service account
+  annotations: {}
+  ## -- Override the service account name
+  name: ""
+
+# -- Additional pod annotations (the settings checksum is added automatically
+# when using inline settings.content)
+podAnnotations: {}
+# -- Additional pod labels (cannot override the selector labels)
+podLabels: {}
+# -- Node selector for the pod
+nodeSelector: {}
+# -- Tolerations for the pod
+tolerations: []
+# -- Affinity for the pod
+affinity: {}
+# -- Topology spread constraints for the pod
+topologySpreadConstraints: []
+# -- PriorityClassName for the pod (must reference an existing PriorityClass)
+priorityClassName: ""
+
+# -- Network policy configuration. Disabled by default (RustXNG needs public
+# internet egress for external engines and page fetches; enabling this policy
+# with an ingress/egress setup that does not match your cluster can break it).
+networkPolicy:
+  ## -- Enable network policy creation
+  enabled: false
+  ## -- Policy flavor: "kubernetes" or "cilium"
+  flavor: kubernetes
+  ## -- Allow egress to public HTTP/HTTPS (80/443) for external engines and
+  ## -- page fetches. Keep true unless the deployment is fully local-index-only
+  ## -- and never scrapes URLs.
+  allowInternetEgress: true
+  ## -- Standard Kubernetes NetworkPolicy ingress rules (flavor kubernetes).
+  ## -- Default: allow port 29483 from the ingress-nginx namespace; change the
+  ## -- namespaceSelector label to match your ingress controller.
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 29483
+  ## -- Standard Kubernetes NetworkPolicy egress rules appended after the
+  ## -- auto-generated DNS and public HTTP/HTTPS rules.
+  egress: []
+  ## -- Cilium-specific rules (used when flavor is "cilium").
+  cilium:
+    ## -- Cilium ingress rules. When empty, the chart allows port 29483 from
+    ## -- pods in the ingress-nginx namespace.
+    ingress: []
+    ## -- Cilium egress rules appended after the auto-generated DNS/public rules.
+    egress: []
+
+# -- PodDisruptionBudget configuration
+podDisruptionBudget:
+  ## -- Enable the PodDisruptionBudget
+  enabled: false
+  ## -- Minimum available pods (takes precedence over maxUnavailable when set;
+  ## -- use 1 only with multiple replicas, since it blocks node drains when
+  ## -- running a single replica)
+  minAvailable: ""
+  ## -- Maximum unavailable pods
+  maxUnavailable: 1
+
+# -- Prometheus Operator ServiceMonitor configuration (optional). The chart
+# always exposes /metrics on the HTTP port; enable this when the CRD is
+# installed and you want Prometheus to scrape it through a ServiceMonitor.
+serviceMonitor:
+  ## -- Create a ServiceMonitor
+  enabled: false
+  ## -- Namespace for the ServiceMonitor (empty = release namespace)
+  namespace: ""
+  ## -- Additional labels for the ServiceMonitor
+  labels: {}
+  ## -- Additional annotations for the ServiceMonitor
+  annotations: {}
+  ## -- Scrape interval
+  interval: 30s
+  ## -- Scrape timeout (empty = Prometheus default)
+  scrapeTimeout: ""
+  ## -- Additional relabeling rules
+  relabelings: []
+  ## -- Additional metric relabeling rules
+  metricRelabelings: []
+
+# -- Additional arguments appended to the `rustxng` server command
+extraArgs: []
+# -- Optional bundled Valkey subchart (`valkey` chart, for the shared response
+# cache). Disabled by default. When enabled, configure `[cache]` in
+# settings.toml (backend = "valkey" and the service URL, normally
+# redis://<release>-valkey:6379/0) -- see README.md "Shared cache with bundled
+# Valkey". All keys below `valkey:` (other than `enabled`) are passed to the
+# Valkey subchart; its defaults are standalone (no replication), no auth and
+# ephemeral storage. Enable auth (and optionally persistence) for production.
+valkey:
+  ## -- Deploy the bundled Valkey subchart
+  enabled: false
+
+# -- Environment variables for the server container (name -> value map)
+env: {}
+# -- Additional environment variables as a full Kubernetes EnvVar list
+# (supports valueFrom/secretKeyRef for provider API keys)
+extraEnv: []
+# -- Additional envFrom sources
+extraEnvFrom: []
+# -- Extra volume mounts for the server container
+extraVolumeMounts: []
+# -- Extra volumes for the pod
+extraVolumes: []

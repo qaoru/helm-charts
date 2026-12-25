@@ -1,0 +1,151 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $flavor := .Values.networkPolicy.flavor }}
+{{- $valkey := .Values.valkey | default dict }}
+{{- $valkeyPort := dig "service" "port" 6379 $valkey | int }}
+{{- $valkeyName := default "valkey" (dig "nameOverride" "" $valkey) }}
+{{- if eq $flavor "kubernetes" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "rustxng.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "rustxng.labels" . | nindent 4 }}
+spec:
+  policyTypes:
+    - Ingress
+    - Egress
+  podSelector:
+    matchLabels:
+      {{- include "rustxng.selectorLabels" . | nindent 6 }}
+  {{- if .Values.networkPolicy.ingress }}
+  ingress:
+    {{- toYaml .Values.networkPolicy.ingress | nindent 4 }}
+  {{- else }}
+  ingress: []
+  {{- end }}
+  egress:
+    {{- /* DNS: external engines and the crawler resolve provider/page hosts. */}}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- /* Egress to the bundled Valkey subchart (same namespace). */}}
+    {{- if .Values.valkey.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $valkeyName | quote }}
+              app.kubernetes.io/instance: {{ .Release.Name | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ $valkeyPort }}
+    {{- end }}
+    {{- if .Values.networkPolicy.allowInternetEgress }}
+    {{- /* Public HTTP/HTTPS: external search engines, page fetches and crawls.
+         Private ranges are excluded to keep this rule from exposing in-cluster
+         services (the app also validates destinations SSRF-safely). */}}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+    {{- end }}
+    {{- with .Values.networkPolicy.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- else if eq $flavor "cilium" }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "rustxng.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "rustxng.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "rustxng.selectorLabels" . | nindent 6 }}
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  {{- if .Values.networkPolicy.cilium.ingress }}
+  ingress:
+    {{- toYaml .Values.networkPolicy.cilium.ingress | nindent 4 }}
+  {{- else }}
+  # Default ingress: ingress-nginx namespace pods to the HTTP port.
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ingress-nginx
+      toPorts:
+        - ports:
+            - port: "29483"
+              protocol: TCP
+  {{- end }}
+  egress:
+    {{- /* DNS to kube-dns */}}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    {{- /* Egress to the bundled Valkey subchart (same namespace). */}}
+    {{- if .Values.valkey.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Release.Namespace | quote }}
+            app.kubernetes.io/name: {{ $valkeyName | quote }}
+            app.kubernetes.io/instance: {{ .Release.Name | quote }}
+      toPorts:
+        - ports:
+            - port: {{ $valkeyPort | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- if .Values.networkPolicy.allowInternetEgress }}
+    {{- /* Public HTTP/HTTPS for external engines, page fetches and crawls */}}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+            - 169.254.0.0/16
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.cilium.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- else }}
+{{- fail (printf "rustxng: unsupported networkPolicy.flavor %q (expected \"kubernetes\" or \"cilium\")" $flavor) }}
+{{- end }}
+{{- end }}
