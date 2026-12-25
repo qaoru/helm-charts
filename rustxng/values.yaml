@@ -79,7 +79,9 @@ logLevel: info
 
 # -- Server settings (TOML overlay mounted read-only at
 # /etc/rustxng/settings.toml). Only values that differ from the built-in
-# defaults/profiles need to be listed.
+# defaults/profiles need to be listed. When `existingSecret` is empty and the
+# content has no non-empty `server.secret_key`, the chart generates a stable
+# key into a Secret injected as SEARXNG_SECRET.
 settings:
   ## -- Existing Secret containing settings.toml (recommended for production:
   ## -- holds server.secret_key, mcp.auth_token and provider API keys). When
